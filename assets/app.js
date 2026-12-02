@@ -10,23 +10,98 @@
 
   var dialog = document.getElementById("disclosure");
   var openers = document.querySelectorAll("[data-open-disclosure]");
+  var lastFocus = null;
+
+  function focusableIn(container) {
+    var nodes = container.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    var list = Array.prototype.slice.call(nodes);
+    return list.filter(function (el) {
+      if (el.hasAttribute("hidden")) return false;
+      if (el.getAttribute("aria-hidden") === "true") return false;
+      var rect = el.getBoundingClientRect();
+      return rect.width > 0 || rect.height > 0 || el.getClientRects().length > 0;
+    });
+  }
+
+  function openDialog() {
+    if (!dialog) return;
+    lastFocus = document.activeElement;
+    if (typeof dialog.showModal === "function") {
+      try { dialog.showModal(); } catch (e) { dialog.setAttribute("open", ""); }
+    } else {
+      dialog.setAttribute("open", "");
+    }
+    var setInitial = function () {
+      var items = focusableIn(dialog);
+      if (items.length) items[0].focus();
+      else if (typeof dialog.focus === "function") dialog.focus();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(setInitial);
+    else setTimeout(setInitial, 0);
+  }
+
+  function closeDialog() {
+    if (!dialog) return;
+    if (typeof dialog.close === "function") {
+      try { dialog.close(); } catch (e) { dialog.removeAttribute("open"); restoreFocus(); }
+    } else {
+      dialog.removeAttribute("open");
+      restoreFocus();
+    }
+  }
+
+  function restoreFocus() {
+    if (lastFocus && typeof lastFocus.focus === "function") {
+      try { lastFocus.focus(); } catch (e) {}
+    }
+    lastFocus = null;
+  }
 
   Array.prototype.forEach.call(openers, function (btn) {
     btn.addEventListener("click", function () {
       if (!dialog) return;
-      if (typeof dialog.showModal === "function") {
-        dialog.showModal();
-      } else {
-        dialog.setAttribute("open", "");
-      }
+      openDialog();
     });
   });
 
   if (dialog) {
     dialog.addEventListener("click", function (event) {
-      if (event.target === dialog) dialog.close();
+      if (event.target === dialog) closeDialog();
     });
+    dialog.addEventListener("close", restoreFocus);
   }
+
+  // Robust focus trap: Tab / Shift+Tab wrap inside the dialog, Escape closes.
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") {
+      if (dialog && dialog.open) {
+        event.preventDefault();
+        closeDialog();
+      }
+      // mobile route is handled below but keep a single Escape path
+      return;
+    }
+    if (event.key !== "Tab" || !dialog || !dialog.open) return;
+    var items = focusableIn(dialog);
+    if (!items.length) { event.preventDefault(); return; }
+    var first = items[0];
+    var last = items[items.length - 1];
+    var active = document.activeElement;
+    var inside = !!active && dialog.contains(active);
+    if (event.shiftKey) {
+      if (!inside || active === first) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else {
+      if (!inside || active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+  });
 
   /* ---------------- mobile route: Escape closes ---------------- */
 
@@ -58,7 +133,6 @@
       button.setAttribute("tabindex", "-1");
       panels[i].setAttribute("role", "tabpanel");
       panels[i].setAttribute("aria-labelledby", button.id);
-      panels[i].setAttribute("tabindex", "0");
 
       button.addEventListener("click", function () {
         select(i, false);
